@@ -24,6 +24,12 @@ import { getWritableDataDir } from "../utils/writableDataDir.js";
 
 let shared = null;
 let starting = null;
+let lastError = null;
+
+/** Last Lightpanda start/connect failure, for surfacing in provider errors. */
+export function getLastLightpandaError() {
+  return lastError;
+}
 
 export function isLightpandaEnabled() {
   const pool = process.env.NINEROUTER_BROWSER_POOL;
@@ -125,11 +131,13 @@ export async function ensureLightpandaServer() {
     try {
       bin = await lightpandaBinaryPath();
     } catch (error) {
-      console.error("[lightpanda] binary resolution failed:", error?.message || error);
+      lastError = `binary resolution failed: ${error?.message || error}`;
+      console.error("[lightpanda]", lastError);
       return null;
     }
     if (!bin) {
-      console.error("[lightpanda] no binary available (download disabled or unsupported platform)");
+      lastError = "no binary available (download disabled or unsupported platform)";
+      console.error("[lightpanda]", lastError);
       return null;
     }
     const port = Number(process.env.LIGHTPANDA_PORT) || (await findFreePort());
@@ -147,7 +155,8 @@ export async function ensureLightpandaServer() {
       died.then(() => false),
     ]);
     if (ready !== true) {
-      console.error("[lightpanda] server did not become ready on", endpointForServer);
+      lastError = `server did not become ready on ${endpointForServer}`;
+      console.error("[lightpanda]", lastError);
       child.kill("SIGKILL");
       return null;
     }
@@ -174,7 +183,8 @@ export async function connectLightpandaBrowser() {
     const browser = await chromium.connectOverCDP(server.endpoint);
     return { browser, child: server.child };
   } catch (error) {
-    console.error("[lightpanda] connectOverCDP failed:", error?.message || error);
+    lastError = `connectOverCDP failed: ${error?.message || error}`;
+    console.error("[lightpanda]", lastError);
     return null;
   }
 }

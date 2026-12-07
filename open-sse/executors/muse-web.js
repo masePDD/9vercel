@@ -17,6 +17,7 @@ import { BaseExecutor } from "./base.js";
 import { SSE_DONE, SSE_HEADERS_NO_BUFFER } from "../utils/sseConstants.js";
 import { isMissingBrowserExecutable, resolveSystemChromeExecutable } from "./browserExecutableCheck.js";
 import { acquireBrowserContext, releaseBrowserContext } from "../services/browserPool.js";
+import { getLastLightpandaError, isLightpandaEnabled } from "../services/lightpanda.js";
 import {
   NEW_THREAD_URL,
   parseCookiePairs,
@@ -609,7 +610,10 @@ export class MuseWebExecutor extends BaseExecutor {
           response: errorResponse(
             503,
             "Muse Web needs a Chrome/Chromium binary. Install Google Chrome, set NINEROUTER_BROWSER_BIN " +
-              "or CHROME_PATH to an existing Chrome, or run `npx playwright-core install chromium`."
+              "or CHROME_PATH to an existing Chrome, or run `npx playwright-core install chromium`." +
+              (isLightpandaEnabled()
+                ? ` Lightpanda was enabled but failed: ${getLastLightpandaError() || "unknown reason"}.`
+                : "")
           ),
           url: "https://muse.ai",
           headers: {},
