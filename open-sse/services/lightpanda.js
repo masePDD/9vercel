@@ -121,8 +121,17 @@ export async function ensureLightpandaServer() {
       shared = { child: null, endpoint };
       return shared;
     }
-    const bin = await lightpandaBinaryPath();
-    if (!bin) return null;
+    let bin;
+    try {
+      bin = await lightpandaBinaryPath();
+    } catch (error) {
+      console.error("[lightpanda] binary resolution failed:", error?.message || error);
+      return null;
+    }
+    if (!bin) {
+      console.error("[lightpanda] no binary available (download disabled or unsupported platform)");
+      return null;
+    }
     const port = Number(process.env.LIGHTPANDA_PORT) || (await findFreePort());
     const child = spawn(bin, ["serve", "--host", "127.0.0.1", "--port", String(port)], {
       stdio: ["ignore", "ignore", "pipe"],
@@ -138,6 +147,7 @@ export async function ensureLightpandaServer() {
       died.then(() => false),
     ]);
     if (ready !== true) {
+      console.error("[lightpanda] server did not become ready on", endpointForServer);
       child.kill("SIGKILL");
       return null;
     }
@@ -163,7 +173,8 @@ export async function connectLightpandaBrowser() {
     const { chromium } = await loadRuntimeDep("playwright-core");
     const browser = await chromium.connectOverCDP(server.endpoint);
     return { browser, child: server.child };
-  } catch {
+  } catch (error) {
+    console.error("[lightpanda] connectOverCDP failed:", error?.message || error);
     return null;
   }
 }
