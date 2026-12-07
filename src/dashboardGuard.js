@@ -1,8 +1,14 @@
 import { NextResponse } from "next/server";
-import { getSettings, validateApiKey } from "@/lib/localDb";
-import { getConsistentMachineId } from "@/shared/utils/machineId";
-import { verifyDashboardAuthToken } from "@/lib/auth/dashboardSession";
+import { jwtVerify } from "jose";
 import { hasTrustedPeerHeaders } from "@/lib/auth/trustedPeer";
+
+// Netlify runs Next.js proxy/middleware as a Deno edge function: no
+// filesystem, no homedir, no TCP database driver. This guard therefore must
+// stay edge-safe — it never imports the DB layer, machine-id, or the
+// file-backed dashboard session module. DB-backed verdicts (API key, CLI
+// token) come from the Node-runtime /api/internal/guard-check route, and
+// settings from the public /api/settings/require-login route.
+const GUARD_CHECK_PATH = "/api/internal/guard-check";
 
 const CLI_TOKEN_HEADER = "x-9r-cli-token";
 const CLI_TOKEN_SALT = "9r-cli-auth";
@@ -15,16 +21,49 @@ const APIKEY_NEG_TTL_MS = 5 * 1000;
 let _settingsCache = { at: 0, value: null };
 const _apiKeyCache = new Map(); // apiKey -> { at, ok }
 
-let cachedCliToken = null;
-async function getCliToken() {
-  if (!cachedCliToken) cachedCliToken = await getConsistentMachineId(CLI_TOKEN_SALT);
-  return cachedCliToken;
+function requestOrigin(request) {
+  try {
+    return request.nextUrl?.origin || new URL(request.url).origin;
+  } catch {
+    return null;
+  }
 }
 
+// Ask the Node-runtime guard-check route for a DB-backed verdict. The peer
+// token proves the call came from this middleware, not from a remote client
+// probing key validity. Returns null when the check is unavailable.
+async function guardCheck(request, payload) {
+  const peerToken = process.env.NINEROUTER_PEER_TOKEN;
+  const origin = requestOrigin(request);
+  if (!peerToken || !origin) return null;
+  try {
+    const res = await fetch(`${origin}${GUARD_CHECK_PATH}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-9r-peer-token": peerToken,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+const _cliTokenCache = new Map(); // token -> { at, ok }
 async function hasValidCliToken(request) {
   const token = request.headers.get(CLI_TOKEN_HEADER);
   if (!token) return false;
-  return token === await getCliToken();
+  const now = Date.now();
+  const cached = _cliTokenCache.get(token);
+  if (cached && now - cached.at < APIKEY_POS_TTL_MS) return cached.ok;
+  const verdict = await guardCheck(request, { cliToken: token });
+  const ok = verdict?.ok === true;
+  _cliTokenCache.set(token, { at: now, ok });
+  if (_cliTokenCache.size > 50) _cliTokenCache.delete(_cliTokenCache.keys().next().value);
+  return ok;
 }
 
 // Public API paths — no auth required (LLM API has its own key auth inside handler).
@@ -177,7 +216,8 @@ async function hasValidApiKey(request) {
   if (cached && now - cached.at < (cached.ok ? APIKEY_POS_TTL_MS : APIKEY_NEG_TTL_MS)) {
     return cached.ok;
   }
-  const ok = await validateApiKey(apiKey);
+  const verdict = await guardCheck(request, { apiKey });
+  const ok = verdict?.ok === true;
   _apiKeyCache.set(apiKey, { at: now, ok });
   if (_apiKeyCache.size > 500) _apiKeyCache.delete(_apiKeyCache.keys().next().value);
   return ok;
@@ -198,17 +238,44 @@ async function canAccessLocalOnlyRoute(request) {
 
 async function hasValidToken(request) {
   const token = request.cookies.get("auth_token")?.value;
-  return await verifyDashboardAuthToken(token);
+  if (!token) return false;
+  const secret = process.env.JWT_SECRET;
+  if (secret) {
+    try {
+      await jwtVerify(token, new TextEncoder().encode(secret));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  // Self-host without JWT_SECRET: the session secret lives in a file the
+  // edge guard cannot read, so ask the Node-runtime status route instead.
+  const origin = requestOrigin(request);
+  if (!origin) return false;
+  try {
+    const res = await fetch(`${origin}/api/auth/status`, {
+      headers: { cookie: `auth_token=${token}` },
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return data?.authenticated === true;
+  } catch {
+    return false;
+  }
 }
 
 // Read settings directly from DB to avoid self-fetch deadlock in proxy.
 // Cached briefly: middleware calls this on every dashboard/API request.
-async function loadSettings() {
+async function loadSettings(request) {
   if (_settingsCache.value && Date.now() - _settingsCache.at < SETTINGS_TTL_MS) {
     return _settingsCache.value;
   }
+  const origin = requestOrigin(request);
+  if (!origin) return _settingsCache.value;
   try {
-    const s = await getSettings();
+    const res = await fetch(`${origin}/api/settings/require-login`);
+    if (!res.ok) return _settingsCache.value;
+    const s = await res.json();
     if (s) _settingsCache = { at: Date.now(), value: s };
     return s;
   } catch {
@@ -219,7 +286,7 @@ async function loadSettings() {
 
 async function isAuthenticated(request) {
   if (await hasValidToken(request)) return true;
-  const settings = await loadSettings();
+  const settings = await loadSettings(request);
   if (settings && settings.requireLogin === false) return true;
   return false;
 }
@@ -233,6 +300,11 @@ function isPublicApi(pathname) {
 export { isAuthenticated };
 
 export const __test__ = {
+  resetCaches() {
+    _settingsCache = { at: 0, value: null };
+    _apiKeyCache.clear();
+    _cliTokenCache.clear();
+  },
   isLocalRequest,
   isPublicLlmApi,
   extractApiKey,
@@ -242,6 +314,10 @@ export const __test__ = {
 
 export async function proxy(request) {
   const { pathname } = request.nextUrl;
+
+  // Internal verdict route for this guard; it authenticates the peer token
+  // itself and must not recurse into the guard.
+  if (pathname === GUARD_CHECK_PATH) return NextResponse.next();
 
   // Local-only gate for spawn-capable / host-secret routes.
   if (LOCAL_ONLY_PATHS.some((p) => pathname.startsWith(p))) {
@@ -276,10 +352,10 @@ export async function proxy(request) {
     let tunnelDashboardAccess = true;
 
     try {
-      const settings = await loadSettings();
+      const settings = await loadSettings(request);
       if (settings) {
         requireLogin = settings.requireLogin !== false;
-        tunnelDashboardAccess = settings.tunnelDashboardAccess === true;
+        tunnelDashboardAccess = settings.tunnelDashboardAccess !== false;
 
         // Block tunnel/tailscale access if disabled (redirect to login)
         if (!tunnelDashboardAccess) {
@@ -301,7 +377,7 @@ export async function proxy(request) {
     // Verify JWT token
     const token = request.cookies.get("auth_token")?.value;
     if (token) {
-      if (await verifyDashboardAuthToken(token)) {
+      if (await hasValidToken(request)) {
         return NextResponse.next();
       } else {
         return NextResponse.redirect(new URL("/login", request.url));

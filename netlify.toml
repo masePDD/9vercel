@@ -1,0 +1,17 @@
+# Netlify deployment (fork addition). The app was ported for Vercel +
+# Supabase; Netlify runs Next.js middleware as a Deno edge function, so
+# src/dashboardGuard.js is edge-safe and DB-backed checks go through
+# /api/internal/guard-check. Database stays Supabase via DATABASE_URL.
+[build]
+  # NODE_ENV=production would omit devDependencies (Tailwind/PostCSS), and
+  # Netlify's Next runtime rejects the better-sqlite3 C++ addon in the
+  # middleware bundle — the Postgres driver is used on Netlify instead.
+  command = "find node_modules/better-sqlite3 -name '*.node' -delete 2>/dev/null; npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NPM_CONFIG_PRODUCTION = "false"
+  # Treat Netlify like Vercel for serverless behaviour (ephemeral /tmp data
+  # dir, JWT_SECRET required from env, host-only actions disabled).
+  VERCEL = "1"

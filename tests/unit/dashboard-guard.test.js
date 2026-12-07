@@ -20,18 +20,31 @@ vi.mock("next/server", () => ({
   },
 }));
 
-vi.mock("@/lib/localDb", () => ({
-  getSettings: mocks.getSettings,
-  validateApiKey: mocks.validateApiKey,
-}));
-
-vi.mock("@/shared/utils/machineId", () => ({
-  getConsistentMachineId: mocks.getConsistentMachineId,
-}));
-
-vi.mock("@/lib/auth/dashboardSession", () => ({
-  verifyDashboardAuthToken: mocks.verifyDashboardAuthToken,
-}));
+// The guard is edge-safe: DB-backed verdicts arrive via fetch to the
+// Node-runtime guard-check / require-login / auth-status routes.
+global.fetch = vi.fn(async (url, init = {}) => {
+  const path = new URL(url).pathname;
+  const json = (body) => ({ ok: true, json: async () => body });
+  if (path === "/api/internal/guard-check") {
+    const body = JSON.parse(init.body || "{}");
+    if (body.apiKey) return json({ ok: await mocks.validateApiKey(body.apiKey) });
+    if (body.cliToken) return json({ ok: body.cliToken === await mocks.getConsistentMachineId("9r-cli-auth") });
+    return json({ ok: false });
+  }
+  if (path === "/api/settings/require-login") {
+    const settings = await mocks.getSettings();
+    return json({
+      requireLogin: settings.requireLogin !== false,
+      tunnelDashboardAccess: settings.tunnelDashboardAccess !== false,
+      tunnelUrl: settings.tunnelUrl || "",
+      tailscaleUrl: settings.tailscaleUrl || "",
+    });
+  }
+  if (path === "/api/auth/status") {
+    return json({ authenticated: await mocks.verifyDashboardAuthToken() });
+  }
+  return { ok: false, json: async () => ({}) };
+});
 
 const { proxy, __test__ } = await import("../../src/dashboardGuard.js");
 
@@ -56,6 +69,8 @@ function localRequest(pathname, headers = {}) {
 describe("dashboard guard public LLM API access", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    __test__.resetCaches();
+    delete process.env.JWT_SECRET;
     process.env.NINEROUTER_PEER_TOKEN = PEER_TOKEN;
     mocks.getSettings.mockResolvedValue({ requireLogin: true });
     mocks.validateApiKey.mockResolvedValue(false);
@@ -219,6 +234,8 @@ describe("dashboard guard public LLM API access", () => {
 describe("dashboard guard local-only access", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    __test__.resetCaches();
+    delete process.env.JWT_SECRET;
     process.env.NINEROUTER_PEER_TOKEN = PEER_TOKEN;
     mocks.getSettings.mockResolvedValue({ requireLogin: true });
     mocks.validateApiKey.mockResolvedValue(false);

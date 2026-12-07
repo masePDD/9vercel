@@ -21,7 +21,7 @@ function maybeStampVercelIp(request) {
   if (expectedToken && existingToken === expectedToken) return false;
 
   const xff = request.headers.get("x-forwarded-for");
-  const xRealIp = request.headers.get("x-real-ip");
+  const xRealIp = request.headers.get("x-real-ip") || request.headers.get("x-nf-client-connection-ip");
   const viaProxy = Boolean(xff || xRealIp);
   const proxyIp = xRealIp || (xff ? String(xff).split(",")[0].trim() : "");
   const fallbackIp = request.ip || "";
