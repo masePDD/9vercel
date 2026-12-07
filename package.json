@@ -57,17 +57,17 @@
     "ajv": "^8.17.1",
     "better-sqlite3": "^12.6.2",
     "wreq-js": "^3.2.0",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "playwright-core": "^1.62.1"
   },
-  "comment_better_sqlite3": "kept in optionalDependencies so npm install doesn't fail on systems without build tools — sql.js is used as fallback at runtime",
-  "comment_aws_sdk_credential_providers": "kept in optionalDependencies (npm still installs these by default) and imported lazily in shared/awsCredentials.js — only AWS Bedrock connections using profile/SSO mode need it; static accessKeyId/secretAccessKey connections never load it",
-  "comment_wreq_js": "optional dependency (not devDependency): the OpenCode free tier and the web providers gate on the TLS ClientHello, so the package must be present in the deployed serverless bundle — a devDependency is not traced by Next and the import then fails with 'Cannot read properties of undefined'. It stays optional so a platform without a prebuilt native binding still installs the app",
-  "comment_playwright_core": "devDependency only (keeps end-user installs small); open-sse/services/lazyRuntime.js downloads it + wreq-js on first use into <DATA_DIR>/runtime. playwright-core ships no browser binaries (run `npx playwright-core install chromium` or point OBSCURA_CDP_ENDPOINT/cloakbrowser at a stealth engine)",
+  "comment_better_sqlite3": "kept in optionalDependencies so npm install doesn't fail on systems without build tools \u2014 sql.js is used as fallback at runtime",
+  "comment_aws_sdk_credential_providers": "kept in optionalDependencies (npm still installs these by default) and imported lazily in shared/awsCredentials.js \u2014 only AWS Bedrock connections using profile/SSO mode need it; static accessKeyId/secretAccessKey connections never load it",
+  "comment_wreq_js": "optional dependency (not devDependency): the OpenCode free tier and the web providers gate on the TLS ClientHello, so the package must be present in the deployed serverless bundle \u2014 a devDependency is not traced by Next and the import then fails with 'Cannot read properties of undefined'. It stays optional so a platform without a prebuilt native binding still installs the app",
+  "comment_playwright_core": "optional dependency (not devDependency): web-cookie providers (incl. Muse AI cookie via Lightpanda/Chromium CDP) need playwright-core inside the deployed serverless bundle \u2014 serverless hosts have no npm to lazy-install it at runtime. It ships no browser binaries; the engine comes from Lightpanda/Chromium/CDP endpoint.",
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.18",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
-    "playwright-core": "^1.62.1",
     "postcss": "^8.5.6",
     "tailwindcss": "^4"
   },

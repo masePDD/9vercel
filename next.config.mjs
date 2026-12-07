@@ -59,6 +59,10 @@ const nextConfig = {
       // serverExternalPackages keeps undici external; dynamic import("undici")
       // alone doesn't pull it into the trace, so force-ship the real package.
       "./node_modules/undici/**/*",
+      // playwright-core is loaded lazily at runtime (browser pool / Lightpanda
+      // CDP), so tracing cannot see it — force-ship it for serverless hosts
+      // that have no npm to install it on demand.
+      "./node_modules/playwright-core/**/*",
     ],
   },
   outputFileTracingExcludes: {
