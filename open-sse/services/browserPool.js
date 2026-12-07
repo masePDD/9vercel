@@ -372,13 +372,24 @@ export async function acquireBrowserContext(key, options) {
   const createPromise = (async () => {
     const browser = await launchBrowser(options);
     const isStealth = headless && (state.engine === "obscura" || state.cloakLaunch !== null);
-    const context = await browser.newContext({
-      userAgent: options.userAgent || DEFAULT_USER_AGENT,
-      locale: options.locale || "en-US",
-      timezoneId: options.timezone || "America/New_York",
-      viewport: { width: 1280, height: 800 },
-      ...(options.storageState ? { storageState: options.storageState } : {}),
-    });
+    let context;
+    try {
+      context = await browser.newContext({
+        userAgent: options.userAgent || DEFAULT_USER_AGENT,
+        locale: options.locale || "en-US",
+        timezoneId: options.timezone || "America/New_York",
+        viewport: { width: 1280, height: 800 },
+        ...(options.storageState ? { storageState: options.storageState } : {}),
+      });
+    } catch (error) {
+      // Lightpanda supports a single browser context; when one already
+      // exists (its default), reuse it instead of failing the request.
+      const existingContext = browser.contexts?.()[0];
+      if (!existingContext || !String(error?.message || error).includes("more than one browser context")) {
+        throw error;
+      }
+      context = existingContext;
+    }
 
     await seedContextSession(context, options);
     const warmupPage = await createWarmupPage(context, options.warmupUrl);
