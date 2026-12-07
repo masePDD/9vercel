@@ -144,18 +144,30 @@ export async function ensureLightpandaServer() {
     const child = spawn(bin, ["serve", "--host", "127.0.0.1", "--port", String(port)], {
       stdio: ["ignore", "ignore", "pipe"],
     });
-    child.stderr?.on("data", () => {}); // lightpanda logs verbosely — swallow
+    let stderrTail = "";
+    child.stderr?.on("data", (chunk) => {
+      stderrTail = (stderrTail + chunk.toString()).slice(-500);
+    });
     const endpointForServer = `http://127.0.0.1:${port}`;
+    let exitInfo = "";
     const died = new Promise((resolve) => {
-      child.once("exit", () => resolve(true));
-      child.once("error", () => resolve(true));
+      child.once("exit", (code, signal) => {
+        exitInfo = `exit code=${code} signal=${signal}`;
+        resolve(true);
+      });
+      child.once("error", (error) => {
+        exitInfo = `spawn error: ${error.message}`;
+        resolve(true);
+      });
     });
     const ready = await Promise.race([
       waitForCdpEndpoint(endpointForServer, 30_000),
       died.then(() => false),
     ]);
     if (ready !== true) {
-      lastError = `server did not become ready on ${endpointForServer}`;
+      lastError = `server did not become ready on ${endpointForServer}` +
+        (exitInfo ? ` (${exitInfo})` : " (still running, probe timed out)") +
+        (stderrTail.trim() ? ` stderr: ${stderrTail.trim().slice(-300)}` : "");
       console.error("[lightpanda]", lastError);
       child.kill("SIGKILL");
       return null;
