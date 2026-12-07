@@ -299,7 +299,28 @@ async function seedContextSession(context, options) {
   if (options.cookieString) {
     const cookies = parseCookieString(options.cookieString, options.cookieDomain);
     if (cookies.length > 0) {
-      await context.addCookies(cookies);
+      try {
+        await context.addCookies(cookies);
+      } catch {
+        // Some engines (Lightpanda) reject the whole batch over one cookie's
+        // fields. Retry one by one, then url-scoped, skipping any cookie the
+        // engine still refuses so the rest of the session survives.
+        for (const cookie of cookies) {
+          try {
+            await context.addCookies([cookie]);
+          } catch {
+            try {
+              await context.addCookies([{
+                name: cookie.name,
+                value: cookie.value,
+                url: `https://${options.cookieDomain.replace(/^\./, "")}/`,
+              }]);
+            } catch {
+              console.error(`[browserPool] engine rejected cookie "${cookie.name}", skipping`);
+            }
+          }
+        }
+      }
     }
   }
 

@@ -463,7 +463,22 @@ export class MuseWebExecutor extends BaseExecutor {
     // Re-seed the pooled context with the freshly rotated cookies every
     // request; seeding at creation alone would go stale as muse.ai rotates.
     try {
-      await pooled.context.addCookies(toMuseCookies(session.cookieHeader));
+      try {
+        await pooled.context.addCookies(toMuseCookies(session.cookieHeader));
+      } catch {
+        // Lightpanda rejects a whole batch over one cookie; seed the rest.
+        for (const cookie of toMuseCookies(session.cookieHeader)) {
+          try {
+            await pooled.context.addCookies([cookie]);
+          } catch {
+            try {
+              await pooled.context.addCookies([{ name: cookie.name, value: cookie.value, url: "https://muse.ai/" }]);
+            } catch {
+              console.error(`[muse-web] engine rejected cookie "${cookie.name}", skipping`);
+            }
+          }
+        }
+      }
     } catch {
       await releaseBrowserContext(key);
       pooled = await acquireBrowserContext(key, {
