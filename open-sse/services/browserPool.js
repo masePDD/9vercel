@@ -25,6 +25,7 @@ import { Buffer } from "node:buffer";
 import { loadRuntimeDep } from "./lazyRuntime.js";
 
 import { connectObscuraBrowser } from "./obscura.js";
+import { connectLightpandaBrowser, isLightpandaEnabled } from "./lightpanda.js";
 import { ensureVirtualDisplay, stopVirtualDisplay } from "./virtualDisplay.js";
 import { launchChromiumWithFallback } from "../executors/browserExecutableCheck.js";
 
@@ -193,6 +194,17 @@ async function launchBrowserInstance(options, headless) {
     const launchOpts = resolvePlainBrowserLaunchOptions(options);
     if (display) launchOpts.env = { ...process.env, DISPLAY: display };
     return launchChromiumWithFallback(chromium, launchOpts);
+  }
+
+  // Lightpanda is opt-in (LIGHTPANDA_* / NINEROUTER_LIGHTPANDA=1): when
+  // enabled it goes first so serverless hosts without Chromium can try it;
+  // a failed start falls through to the usual engine order.
+  if (isLightpandaEnabled()) {
+    const lightpanda = await connectLightpandaBrowser();
+    if (lightpanda) {
+      state.engine = "lightpanda";
+      return lightpanda.browser;
+    }
   }
 
   // Prefer Obscura (lightweight, browser-grade CDP) over a full Chromium;
